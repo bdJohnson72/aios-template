@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.aios.shell</string>
+  <key>ProgramArguments</key>
+  <array><string>/usr/bin/python3</string><string>-I</string><string>__AIOS__/aios.py</string><string>--no-open</string></array>
+  <key>WorkingDirectory</key><string>__AIOS__</string>
+  <key>EnvironmentVariables</key><dict><key>HOME</key><string>__HOME__</string></dict>
+  <key>KeepAlive</key><true/>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>__AIOS__/state/log/aios.out.log</string>
+  <key>StandardErrorPath</key><string>__AIOS__/state/log/aios.err.log</string>
+</dict>
+</plist>

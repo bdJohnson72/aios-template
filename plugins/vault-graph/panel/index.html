@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Vault Graph</title>
+    <link rel="stylesheet" href="graph.css" />
+  </head>
+  <body>
+    <main id="app" aria-label="Obsidian vault link graph">
+      <header>
+        <input id="search" type="search" placeholder="Find a note…" aria-label="Find a note" autocomplete="off" spellcheck="false" />
+        <button id="fit" type="button" title="Fit the whole graph">Fit</button>
+        <button id="refresh" type="button" title="Rescan the vault">↻</button>
+      </header>
+      <div class="stage">
+        <canvas id="graph" role="img" aria-label="Graph of notes and the links between them"></canvas>
+        <div id="card" class="card" hidden></div>
+      </div>
+      <footer>
+        <div id="legend" class="legend" role="group" aria-label="Note types: click to show or hide"></div>
+        <div id="status" class="status" role="status"></div>
+      </footer>
+    </main>
+    <script src="layout.js"></script>
+    <script src="graph.js"></script>
+  </body>
+</html>

@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIOS</title>
+<!--
+  The AIOS shell: full screen on a second monitor, beside Orca on the first. Served by server/server.py at /aios/; every tab's data comes
+  from GET /api/aios (server/aios_sources.py), polled every 30 s, and every tab redraws from each poll whether it shows or not.
+  Tabs, one subject each: Home (at most three big numbers), Needs you (Orca bot items waiting on you), Orbit, Vault, Jobs. Which tabs show, and in what order,
+  comes from aios.ini [aios] tabs, through /api/aios "tabs".
+  Orbit and Vault are the Orca plugins themselves, full screen: each is an iframe of /aios/panel/<plugin>/, the plugin's own panel/
+  folder with aios/orca-shim.js standing in for Orca's `orca` object (server/aios_panels.py). Same code as the side pane in Orca, so the
+  two never drift. Each frame is made once, on the tab's first show, and never rebuilt by a poll. Read-only: an action that needs Orca
+  (focus a pane, open a bot's chat, answer, a setting) says "open this in Orca" in the panel.
+  Keys 1-9 and the left and right arrows switch tabs; the URL hash keeps the tab (/aios/#jobs).
+  Density rule: no text under --f (16 px at 1920 wide, 20 px at 2560), and no tab scrolls: a long list shows its top rows and "and N more".
+  The page only reads. One self-contained file: no CDN, no web font. Every string from the API goes in through textContent, never innerHTML.
+  Orbit rule: Orca workers are cyan bodies on the inner ring; bots are lilac stations (2+ chats) or satellites (1 chat), never planets.
+-->
+<style>
+:root{
+  --bg-0:#05070d; --bg-1:#0a0e18; --bg-2:#0f1424; --bg-3:#161c30;
+  --line-1:rgba(150,180,255,.16); --line-2:rgba(150,180,255,.28);
+  --fg-1:#e9eef8; --fg-2:#98a4bd; --fg-3:#7a86a0;
+  --solo:#7fdcff; --solo-glow:rgba(127,220,255,.45);
+  --paired:#b99aff; --paired-glow:rgba(185,154,255,.4);
+  --hot:#ffa257; --hot-glow:rgba(255,148,66,.4);
+  --done:#8fe3b4; --done-glow:rgba(143,227,180,.45);
+  --serif:"Didot","Bodoni 72","Iowan Old Style",Georgia,serif;
+  --sans:"Avenir Next","Avenir",system-ui,-apple-system,sans-serif;
+  --f:max(16px,calc(4px + .625vw));   /* the floor: 16 px at 1920 wide, 20 px at 2560; no text on any tab is smaller */
+  color-scheme:dark;
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg-0);color:var(--fg-1);font:400 calc(var(--f)*1.2)/1.4 var(--sans);-webkit-font-smoothing:antialiased;overflow:hidden}
+#sky{position:fixed;inset:0;width:100%;height:100%;z-index:0}
+a{color:inherit;text-decoration:none}
+:focus-visible{outline:2px solid var(--solo);outline-offset:3px;border-radius:6px}
+
+.shell{position:relative;z-index:1;height:100vh;display:flex;flex-direction:column;padding:calc(var(--f)*1.1) calc(var(--f)*2.4) calc(var(--f)*1.6)}
+
+/* ── the tab bar: large and quiet ── */
+.bar{display:flex;align-items:center;gap:calc(var(--f)*2);border-bottom:1px solid var(--line-1);flex:none}
+.bar b.brand{font:italic 400 calc(var(--f)*1.6)/1 var(--serif);color:var(--fg-2);margin-right:calc(var(--f)*.4)}
+.tabs{display:flex;gap:calc(var(--f)*.4);flex:1;min-width:0}
+.tabs a{position:relative;display:flex;align-items:baseline;gap:.45em;padding:calc(var(--f)*.75) calc(var(--f)*.9) calc(var(--f)*.8);color:var(--fg-3);font:400 calc(var(--f)*1.4)/1 var(--sans);white-space:nowrap;border-radius:10px 10px 0 0}
+.tabs a kbd{font:400 var(--f)/1 var(--sans);color:var(--fg-3);opacity:.7}
+.tabs a .n{font-size:var(--f);color:var(--hot)}
+.tabs a:hover{color:var(--fg-2)}
+.tabs a[aria-selected="true"]{color:var(--fg-1)}
+.tabs a[aria-selected="true"]::after{content:"";position:absolute;left:12%;right:12%;bottom:-1px;height:2px;border-radius:2px;background:var(--solo);box-shadow:0 0 12px var(--solo-glow)}
+.meta{display:flex;align-items:center;gap:calc(var(--f)*1.2);color:var(--fg-3);font-size:var(--f);white-space:nowrap}
+.meta b{color:var(--fg-2);font-weight:500}
+.acct{display:inline-flex;align-items:center;gap:.5em;padding:.2em .8em;border:1px solid var(--line-2);border-radius:999px;color:var(--fg-1)}
+.acct i{width:9px;height:9px;border-radius:50%;background:var(--solo);box-shadow:0 0 8px var(--solo-glow)}
+.acct i{background:var(--hot);box-shadow:0 0 8px var(--hot-glow)}
+.acct[hidden]{display:none}
+
+/* ── panels: stacked, only the chosen one visible; the hidden ones keep their layout so every tab trims its lists on each poll ── */
+.stack{position:relative;flex:1;min-height:0;margin-top:calc(var(--f)*1.6)}
+.panel{position:absolute;inset:0;display:flex;flex-direction:column;visibility:hidden;overflow:hidden}
+.panel.on{visibility:visible}
+.panel > header{display:flex;align-items:baseline;gap:calc(var(--f)*1.4);flex:none;margin-bottom:calc(var(--f)*1.2)}
+.panel h2{margin:0;font:400 calc(var(--f)*2.4)/1 var(--serif)}
+.panel header .go{color:var(--solo);font-size:calc(var(--f)*1.1)}
+.panel header .go:hover{color:#fff}
+.age{margin-left:auto;color:var(--fg-3);font-size:var(--f);white-space:nowrap;font-variant-numeric:tabular-nums}
+.age.stale{color:var(--hot)}
+.body{flex:1;min-height:0;position:relative}
+.nc{color:var(--fg-2);font-size:calc(var(--f)*1.2);max-width:44ch}
+.nc b{display:block;font:400 calc(var(--f)*2.2)/1.2 var(--serif);color:var(--fg-2);margin-bottom:.3em}
+.more{color:var(--fg-3);font-size:var(--f);padding-top:calc(var(--f)*.7);flex:none}
+
+/* ── home: at most four big numbers, each a door into its tab ── */
+.home .body{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:calc(var(--f)*1.6) calc(var(--f)*3)}
+.big{display:flex;flex-direction:column;justify-content:center;padding:0 calc(var(--f)*2.4);border-left:1px solid var(--line-1);border-radius:2px;min-width:0}
+.big .v{font:400 calc(var(--f)*9)/1 var(--serif);font-variant-numeric:lining-nums;white-space:nowrap}
+.big .v.word{font-size:calc(var(--f)*4.2);color:var(--fg-2)}
+.big .l{font-size:calc(var(--f)*1.9);color:var(--fg-2);margin-top:calc(var(--f)*.6)}
+.big .age{margin:calc(var(--f)*.4) 0 0}
+.big .age:not(.stale){visibility:hidden}
+.big:hover .l{color:var(--fg-1)}
+.big.needs .v{color:var(--hot);text-shadow:0 0 40px var(--hot-glow)}
+.big.needs .v.zero{color:var(--done);text-shadow:0 0 40px var(--done-glow)}
+.big.bots .v{color:var(--solo);text-shadow:0 0 40px var(--solo-glow)}
+.big.jobs .v{color:var(--done);text-shadow:0 0 40px var(--done-glow)}
+.big.jobs .v.bad{color:var(--hot);text-shadow:0 0 40px var(--hot-glow)}
+.big .w{font-size:calc(var(--f)*1.2);color:var(--fg-3);margin-top:calc(var(--f)*.3)}
+
+/* ── needs you ── */
+.count{font:400 calc(var(--f)*2.4)/1 var(--serif);color:var(--hot)}
+.count.zero{color:var(--done)}
+.cards{list-style:none;margin:0;padding:0;border-top:1px solid rgba(255,162,87,.2)}
+.cards li{display:grid;grid-template-columns:calc(var(--f)*1.4) 1fr;column-gap:calc(var(--f)*.6);padding:calc(var(--f)*.75) 0;border-bottom:1px solid rgba(150,180,255,.08)}
+.cards li i{width:12px;height:12px;border-radius:50%;margin-top:.65em;background:var(--fg-3)}
+.cards li.red i{background:var(--hot);box-shadow:0 0 10px var(--hot-glow)}
+.cards li span{font-size:calc(var(--f)*1.45);line-height:1.3;color:var(--fg-1);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.cards li small{grid-column:2;color:var(--fg-3);font-size:var(--f);margin-top:.2em}
+.cards li.red small{color:var(--hot)}
+.needs .body{display:flex;flex-direction:column}
+.intent{color:var(--fg-3);font-size:var(--f);font-style:italic;margin-left:auto}
+.panel header .where{color:var(--solo);font-size:calc(var(--f)*1.1)}
+.fixing{flex:none;color:var(--fg-3);font-size:var(--f);padding-top:calc(var(--f)*.7);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fixing b{color:var(--fg-2);font-weight:500}
+
+/* ── orbit and vault: an Orca plugin panel, full screen, in its own frame (its CSS and ids stay its own) ── */
+.panel.plug{border:1px solid var(--line-1);border-radius:14px;overflow:hidden;background:var(--bg-0)}
+.panel.plug iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;background:var(--bg-0)}
+.panel.plug:not(.on) iframe{display:none}   /* a tab not shown; its animation frames are held too (orca-shim.js aiosShown) */
+
+/* ── jobs: trouble first and bright, healthy rows faded back ── */
+.jobs .body{display:flex;flex-direction:column}
+.jobs .tw{flex:0 1 auto;min-height:0;overflow:hidden}
+.jobs table{width:100%;border-collapse:collapse;font-size:calc(var(--f)*1.2);font-variant-numeric:tabular-nums}
+.jobs th{text-align:left;color:var(--fg-3);font-weight:400;font-size:var(--f);padding:0 calc(var(--f)*1.4) calc(var(--f)*.5) 0;border-bottom:1px solid var(--line-1)}
+.jobs td{padding:calc(var(--f)*.42) calc(var(--f)*1.4) calc(var(--f)*.42) 0;border-bottom:1px solid rgba(150,180,255,.06);white-space:nowrap;color:var(--fg-2)}
+.jobs td:first-child{color:var(--fg-1)}
+.jobs tr.fine{opacity:.42}
+.jobs tr.bad td{color:var(--fg-1)} .jobs tr.bad td:first-child{color:var(--hot)}
+.jobs tr.bad{background:linear-gradient(90deg,rgba(255,162,87,.1),rgba(255,162,87,0) 70%)}
+.jobs tr.off td:first-child{color:var(--fg-1)}
+.jobs .st i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:.55em;vertical-align:.05em;background:var(--done);box-shadow:0 0 6px var(--done-glow)}
+.jobs .st.bad{color:var(--hot)} .jobs .st.bad i{background:var(--hot);box-shadow:0 0 8px var(--hot-glow)}
+.jobs .st.run i{background:var(--solo);box-shadow:0 0 6px var(--solo-glow)}
+.jobs .st.off{color:var(--fg-1)} .jobs .st.off i{background:none;border:1.5px solid var(--fg-2);box-shadow:none}
+.jobs td.cut{color:var(--fg-3);font-size:var(--f)}
+
+.err{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:5;max-width:44ch;text-align:center;color:var(--fg-2);font-size:calc(var(--f)*1.3)}
+.err b{display:block;font:400 calc(var(--f)*2.4) var(--serif);color:var(--hot);margin-bottom:.4em}
+</style>
+</head>
+<body>
+<canvas id="sky" aria-hidden="true"></canvas>
+<main class="shell" id="shell" hidden>
+  <nav class="bar" aria-label="AIOS">
+    <b class="brand">AIOS</b>
+    <div class="tabs" id="tabs" role="tablist"></div>
+    <div class="meta"><span id="read"></span><span class="acct" id="acct" hidden><i></i><span>Demo data</span></span></div>
+  </nav>
+  <div class="stack">
+    <section class="panel home" id="p-home" role="tabpanel" aria-label="Home"></section>
+    <section class="panel needs" id="p-needs" role="tabpanel" aria-label="Needs you"></section>
+    <section class="panel plug orbit" id="p-orbit" role="tabpanel" aria-label="Orbit"></section>
+    <section class="panel plug vault" id="p-vault" role="tabpanel" aria-label="Vault"></section>
+    <section class="panel jobs" id="p-jobs" role="tabpanel" aria-label="Jobs"></section>
+  </div>
+</main>
+<div class="err" id="err" hidden></div>
+
+<script>
+'use strict'
+const NS = 'http://www.w3.org/2000/svg'
+const POLL_MS = 30 * 1000
+const STALE_S = 150          // a cached source refreshes every 30-60 s; past this its tab shows its age in amber
+const NAMES = { home: 'Home', needs: 'Needs you', orbit: 'Orbit', vault: 'Vault', jobs: 'Jobs' }
+const PLUGS = { orbit: ['orbit-panel', 'Orbit, the Orca mod: projects as planets, agents as lights, bots as stations and satellites'],
+  vault: ['vault-graph', 'Vault Graph, the Orca mod: a notes folder, one dot per note, one line per link'] }
+const FRAMES = {}   // a tab that frames one of this server's own pages: { key: [path, title] }
+let DATA = null, again = false, TAB = 'home'
+
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = String(text); return e }
+function sv(tag, attrs) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e }
+const hm = (d) => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+function ago(iso) {
+  if (!iso) return ''
+  const s = Math.max(0, (Date.now() - new Date(iso)) / 1000)
+  if (s < 60) return Math.round(s) + ' s ago'
+  if (s < 3600) return Math.round(s / 60) + ' min ago'
+  if (s < 86400 * 2) return Math.round(s / 3600) + ' h ago'
+  return Math.round(s / 86400) + ' days ago'
+}
+function when(iso) {   // a future time: today as 10:00, else Tue 5:15
+  const d = new Date(iso), now = new Date()
+  return d.toDateString() === now.toDateString() ? hm(d) : d.toLocaleDateString('en-US', { weekday: 'short' }) + ' ' + hm(d)
+}
+
+// ── the sky: drawn once per resize, never animated ──
+function drawSky() {
+  const c = document.getElementById('sky'), dpr = Math.min(devicePixelRatio || 1, 2)
+  const w = innerWidth, h = innerHeight
+  c.width = w * dpr; c.height = h * dpr
+  const g = c.getContext('2d'); g.scale(dpr, dpr)
+  const bg = g.createRadialGradient(w * .5, h * .42, 0, w * .5, h * .42, Math.max(w, h) * .9)
+  bg.addColorStop(0, '#0f1424'); bg.addColorStop(.45, '#0a0e18'); bg.addColorStop(1, '#05070d')
+  g.fillStyle = bg; g.fillRect(0, 0, w, h)
+  for (const [x, y, r, col] of [[.5, .36, .3, 'rgba(127,220,255,.05)'], [.62, .42, .26, 'rgba(185,154,255,.055)'], [.14, .4, .22, 'rgba(255,162,87,.03)']]) {
+    const n = g.createRadialGradient(w * x, h * y, 0, w * x, h * y, w * r)
+    n.addColorStop(0, col); n.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = n; g.fillRect(0, 0, w, h)
+  }
+  let seed = 11
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const count = Math.round(w * h / 2600)
+  for (let i = 0; i < count; i++) {
+    const x = rnd() * w, y = rnd() * h, m = rnd()
+    const r = m > .985 ? 1.4 : m > .9 ? .9 : .5, a = .15 + rnd() * (m > .9 ? .7 : .35)
+    g.fillStyle = rnd() > .82 ? `rgba(200,215,255,${a})` : rnd() > .9 ? `rgba(255,214,180,${a})` : `rgba(233,238,248,${a})`
+    g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.fill()
+  }
+}
+
+// ── tabs: the list from /api/aios (aios.ini [aios] tabs), the hash keeps the choice ──
+function tabsOf(d) { return d.tabs || ['home', 'needs', 'orbit', 'vault', 'jobs'] }
+const hrefOf = (k) => '#' + k
+function go(k) {
+  if (location.hash !== '#' + k) location.hash = k
+  show(k)   // show now, so a second key before hashchange counts from here
+}
+function show(k) {
+  const tabs = DATA ? tabsOf(DATA) : [k]
+  TAB = tabs.includes(k) ? k : 'home'
+  if (PLUGS[TAB] || FRAMES[TAB]) plugFrame(TAB)
+  for (const p of document.querySelectorAll('.panel')) p.classList.toggle('on', p.id === 'p-' + TAB)
+  plugShown()
+  for (const a of document.querySelectorAll('#tabs a')) a.setAttribute('aria-selected', String(a.dataset.tab === TAB))
+  document.title = TAB === 'home' ? 'AIOS' : 'AIOS · ' + NAMES[TAB]
+}
+function plugFrame(k) {   // the plugin panel's frame, made once: a poll never touches it, so the panel keeps its own state and timers
+  const box = document.getElementById('p-' + k)
+  if (box.querySelector('iframe')) return
+  const f = document.createElement('iframe')
+  if (FRAMES[k]) { f.src = FRAMES[k][0]; f.title = FRAMES[k][1] } else { f.src = '/aios/panel/' + PLUGS[k][0] + '/'; f.title = PLUGS[k][1] }
+  f.addEventListener('load', plugShown)
+  box.appendChild(f)
+}
+function plugShown() {   // tell each panel frame whether its tab shows: the shim holds its animation frames while it does not
+  for (const k in PLUGS) {
+    const f = document.querySelector('#p-' + k + ' iframe')
+    if (f && f.contentWindow) f.contentWindow.postMessage({ aiosShown: k === TAB && !document.hidden }, location.origin)
+  }
+}
+document.addEventListener('visibilitychange', plugShown)
+addEventListener('message', (e) => {   // a tab key pressed inside a panel's frame (aios/orca-shim.js passes it up, same origin only)
+  if (e.origin !== location.origin || !e.data || typeof e.data.aiosKey !== 'string') return
+  tabKey(e.data.aiosKey)
+})
+function drawTabs(d) {
+  const box = document.getElementById('tabs'); box.textContent = ''
+  tabsOf(d).forEach((k, i) => {
+    const a = el('a'); a.href = hrefOf(k); a.dataset.tab = k; a.setAttribute('role', 'tab')
+    a.appendChild(el('kbd', '', i + 1)); a.appendChild(document.createTextNode(NAMES[k]))
+    const n = k === 'needs' && d.tiles.needs.status === 'ok' ? d.tiles.needs.data.open : k === 'jobs' ? jobTrouble(d.tiles.jobs) : 0
+    if (n) a.appendChild(el('span', 'n', n))
+    box.appendChild(a)
+  })
+}
+addEventListener('hashchange', () => show(location.hash.slice(1) || 'home'))
+function tabKey(key) {   // true when the key switched tabs
+  if (!DATA) return false
+  const tabs = tabsOf(DATA), i = tabs.indexOf(TAB)
+  if (/^[1-9]$/.test(key) && tabs[key - 1]) go(tabs[key - 1])
+  else if (key === 'ArrowRight') go(tabs[(i + 1) % tabs.length])
+  else if (key === 'ArrowLeft') go(tabs[(i - 1 + tabs.length) % tabs.length])
+  else return false
+  return true
+}
+addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return
+  if (tabKey(e.key)) e.preventDefault()
+})
+
+// ── a panel's frame: title, a door out when there is one, the read age; or "not checked" ──
+function frame(id, title, t, opts = {}) {
+  const box = document.getElementById(id); box.textContent = ''
+  const hd = el('header'); hd.appendChild(el('h2', '', title))
+  for (const x of opts.extra || []) hd.appendChild(x)
+  if (opts.href) { const a = el('a', 'go', opts.via + ' →'); a.href = opts.href; hd.appendChild(a) }
+  if (t && t.read_at) hd.appendChild(age(t.read_at, opts))
+  box.appendChild(hd)
+  const body = el('div', 'body'); box.appendChild(body)
+  if (t && t.status !== 'ok' && t.status !== 'not built') { body.appendChild(notChecked('Not checked', t.error || 'No reading yet.')); return null }
+  return body
+}
+function age(iso, opts = {}) {
+  const a = el('span', 'age'); a.dataset.iso = iso; a.dataset.verb = opts.verb || 'Read'; a.dataset.stale = String(opts.staleS || STALE_S); return a
+}
+function notChecked(head, why) { const nc = el('div', 'nc'); nc.appendChild(el('b', '', head)); nc.appendChild(document.createTextNode(why)); return nc }
+function tickAges() {
+  for (const a of document.querySelectorAll('.age')) {
+    const s = (Date.now() - new Date(a.dataset.iso)) / 1000, stale = s > Number(a.dataset.stale)
+    const verb = a.dataset.verb || 'Read'
+    a.textContent = (stale ? 'Stale, ' + verb.toLowerCase() + ' ' : verb + ' ') + ago(a.dataset.iso)
+    a.classList.toggle('stale', stale)
+  }
+  if (DATA) {
+    const r = document.getElementById('read')
+    r.textContent = new Date(DATA.now_iso).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) + ', updated '
+    r.appendChild(el('b', '', hm(new Date(DATA.now_iso))))
+  }
+}
+function fitList(ul, box, keep = 1) {   // drop rows from the bottom until the box does not overflow (no tab scrolls at any size)
+  let dropped = 0
+  while (ul.children.length > keep && box.scrollHeight > box.clientHeight + 1) { ul.lastChild.remove(); dropped++ }
+  return dropped
+}
+
+// ── home: at most four numbers, each a link into its tab ──
+function drawHome(d) {
+  const box = document.getElementById('p-home'), body = el('div', 'body'), t = d.tiles
+  box.textContent = ''; box.appendChild(body)
+  const big = (cls, href, v, l, tile, word, opts = {}) => {
+    const a = el('a', 'big ' + cls); a.href = href
+    a.appendChild(el('span', 'v' + (word ? ' word' : '') + (v === 0 ? ' zero' : '') + (opts.bad ? ' bad' : ''), v)); a.appendChild(el('span', 'l', l))
+    if (opts.where) a.appendChild(el('span', 'w', opts.where))
+    if (tile && tile.read_at) a.appendChild(age(tile.read_at, opts))
+    body.appendChild(a); return a
+  }
+  const ok = (x) => x && x.status === 'ok'
+  const n = t.needs
+  if (ok(n)) big('needs', '#needs', n.data.open, n.data.open === 1 ? 'decision waits on you' : n.data.open ? 'decisions wait on you' : 'nothing needs you', n, false,
+    { where: n.data.open ? (n.data.where || '') : '' })
+  else big('needs', '#needs', 'Not checked', 'needs you', n, true)
+  if (ok(n)) big('bots', '#orbit', n.data.bots, n.data.bots === 1 ? 'bot on watch' : 'bots on watch', n, false,
+    { where: n.data.fixing ? `${n.data.fixing} ${n.data.fixing === 1 ? 'item' : 'items'} in progress` : '' })
+  const j = t.jobs, bad = jobTroubles(j)
+  if (ok(j) && bad.length) big('jobs', '#jobs', bad.length, bad.length === 1 ? 'job needs a look' : 'jobs need a look', j, false, { bad: true, where: bad.slice(0, 2).join(', ') + (bad.length > 2 ? ', and more' : '') })
+  else if (ok(j)) big('jobs', '#jobs', j.data.jobs.length, 'jobs, all ok', j)
+  else big('jobs', '#jobs', 'Not checked', 'scheduled jobs', j, true)
+
+}
+
+// ── needs you: Orca bot items waiting on you, the question first, one per row ──
+function drawNeeds(t) {
+  const ok = t && t.status === 'ok', d = ok ? t.data : null
+  const extra = d ? [el('span', 'count' + (d.open ? '' : ' zero'), d.open), el('span', 'where', d.where || '')] : []
+  const body = frame('p-needs', 'Needs you', t, { extra }); if (!body) return
+  const fixing = () => {   // gaps the agents own: a quiet count, never a card
+    if (!d.fixing) return
+    const f = el('div', 'fixing'); f.appendChild(el('b', '', `${d.fixing} in progress`))
+    f.appendChild(document.createTextNode(' with nothing asked of you' + ((d.fixing_top || []).length ? ': ' + d.fixing_top.join(' · ') : '')))
+    f.title = (d.fixing_top || []).join('\n'); body.appendChild(f)
+  }
+  if (!d.open) { body.appendChild(notChecked('Nothing needs you right now.', d.sent ? `${d.sent} answered, with the agents.` : '')); fixing(); return }
+  const ul = el('ul', 'cards')
+  for (const k of d.top) {
+    const li = el('li', k.red ? 'red' : ''); li.appendChild(el('i'))
+    const verb = k.verb || k.title   // an older server sends no verb: show the title
+    li.appendChild(el('span', '', verb)); li.title = verb + (k.options ? '\nOptions: ' + k.options.join(' | ') : '')
+    li.appendChild(el('small', '', (k.bot ? k.bot + ' #' + k.number + ': ' : '') + (k.options && k.options.length ? k.options.join(' or ') : 'Your call') + (k.red ? ', overdue' : '') + (k.updated_iso ? ', updated ' + ago(k.updated_iso) : '')))
+    ul.appendChild(li)
+  }
+  body.appendChild(ul)
+  const foot = el('div', 'more'); foot.style.display = 'flex'; body.appendChild(foot)
+  fixing()
+  const more = el('span'); foot.appendChild(more)
+  if (d.intent) foot.appendChild(el('span', 'intent', d.intent))
+  const say = () => { more.textContent = d.open > ul.children.length ? `and ${d.open - ul.children.length} more` : (d.sent ? `${d.sent} answered, with the agents` : '') }
+  say(); fitList(ul, body); say()
+}
+
+// ── jobs: failures and skips first ──
+function jobState(j) {   // [rank, row class, status class, words]
+  if (!j.loaded) return [1, 'off', 'st off', j.installed ? 'skipped, not loaded' : 'skipped, not installed']
+  if (j.running) return [2, 'fine', 'st run', 'running']
+  if (j.last_exit === null) return [3, 'fine', 'st', 'not run yet']
+  if (j.last_exit === 0) return [3, 'fine', 'st', 'ok']
+  return [0, 'bad', 'st bad', j.signal ? `killed, signal ${-j.last_exit}` : `failed, exit ${j.last_exit}`]
+}
+function jobTroubles(t) {   // the jobs that need a look: failed, killed, not loaded
+  if (!t || t.status !== 'ok') return []
+  return t.data.jobs.filter((j) => jobState(j)[0] < 2).map((j) => j.name + ' ' + jobState(j)[3])
+}
+function jobTrouble(t) { return jobTroubles(t).length }
+function drawJobs(t) {
+  const body = frame('p-jobs', 'Scheduled jobs', t); if (!body) return
+  const d = t.data, tw = el('div', 'tw'), tb = el('table'), thead = el('thead'), tr = el('tr')
+  for (const h of ['Job', 'Status', 'Schedule', 'Last log write', 'Next run']) tr.appendChild(el('th', '', h))
+  thead.appendChild(tr); tb.appendChild(thead)
+  const tbody = el('tbody'), now = Date.now()
+  const jobs = d.jobs.map((j, i) => [jobState(j), i, j]).sort((a, b) => a[0][0] - b[0][0] || a[1] - b[1])
+  for (const [[, row, st, txt], , j] of jobs) {
+    const r = el('tr', row); r.appendChild(el('td', '', j.name)); r.title = j.label + (j.installed ? '' : ' (plist in the repo, not installed)')
+    const s = el('td', st); s.appendChild(el('i')); s.appendChild(document.createTextNode(txt)); r.appendChild(s)
+    r.appendChild(el('td', '', j.schedule))
+    r.appendChild(el('td', '', j.last_log_iso ? ago(j.last_log_iso) : 'no log'))
+    r.appendChild(el('td', '', j.next_iso ? (j.next_approx ? 'about ' : '') + when(j.next_iso) : ''))
+    tbody.appendChild(r)
+  }
+  tb.appendChild(tbody); tw.appendChild(tb); body.appendChild(tw)
+  let cut = 0
+  while (tbody.children.length > 1 && tw.scrollHeight > tw.clientHeight + 1) { tbody.lastChild.remove(); cut++ }
+  if (cut) {
+    tbody.lastChild.remove(); cut++
+    const r = el('tr'), c = el('td', 'cut', `and ${cut} more, all healthy`); if (jobs.slice(-cut).some((x) => x[0][0] < 2)) c.textContent = `and ${cut} more`
+    c.colSpan = 5; r.appendChild(c); tbody.appendChild(r)
+  }
+}
+
+function render(d) {
+  DATA = d
+  const t = d.tiles
+  const ac = document.getElementById('acct'); ac.hidden = d.mode !== 'demo'
+  ac.title = 'Made-up data from demo/. Set [aios] mode = live in aios.ini, or install Orca, to read your own.'
+  document.getElementById('shell').hidden = false
+  drawTabs(d)
+  const tabs = tabsOf(d)
+  drawHome(d); drawNeeds(t.needs); drawJobs(t.jobs)
+  show(location.hash.slice(1) || 'home')
+  tickAges()
+  document.getElementById('err').hidden = true
+  // for the headless check: any shown tab's panel whose content overflows its box
+  document.documentElement.dataset.overflow = tabs.filter((k) => !PLUGS[k] && !FRAMES[k]).map((k) => document.getElementById('p-' + k))
+    .filter((x) => x.scrollHeight > x.clientHeight + 1 || x.scrollWidth > x.clientWidth + 1).map((x) => x.id).join(' ')
+}
+
+async function load() {
+  try {
+    const r = await fetch('/api/aios', { cache: 'no-store' })
+    const d = await r.json()
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status)
+    render(d)
+    // a cached source read long ago (the page just opened, or nobody polled for a while) refreshes in the background: look again shortly
+    const reads = [d.tiles.needs, d.tiles.jobs]
+    if (!again && reads.some((x) => !x || !x.read_at || Date.now() - new Date(x.read_at) > 60e3)) { again = true; setTimeout(() => { again = false; load() }, 5000) }
+  } catch (e) {
+    if (DATA) return   // keep the last good view; every tab's age turns amber on its own
+    const box = document.getElementById('err'); box.textContent = ''
+    box.appendChild(el('b', '', 'No reading'))
+    box.appendChild(document.createTextNode(`The AIOS server did not answer /api/aios: ${e.message}. Start it with python3 aios.py; this page tries again in 30 seconds.`))
+    box.hidden = false
+  }
+}
+
+drawSky()
+let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { drawSky(); if (DATA) render(DATA) }, 150) })
+document.addEventListener('visibilitychange', () => { if (!document.hidden) load() })
+setInterval(() => { if (!document.hidden) load() }, POLL_MS)
+setInterval(tickAges, 10 * 1000)
+load()
+</script>
+</body>
+</html>

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Orbit</title>
+    <link rel="stylesheet" href="orbit.css" />
+  </head>
+  <body>
+    <main id="app" aria-label="Fleet orbit">
+      <header>
+        <span class="title">Orbit</span>
+        <span id="status" class="status" role="status"></span>
+        <span id="score" class="score" aria-label="Scoreboard">
+          <button id="score-working" class="score-n working" type="button" data-kind="working"></button>
+          <button id="score-waiting" class="score-n waiting" type="button" data-kind="waiting"></button>
+          <button id="score-failing" class="score-n failing" type="button" data-kind="failing"></button>
+          <button id="score-stuck" class="score-n stuck some" type="button" data-kind="stuck" hidden></button>
+          <span id="score-down" class="score-down" role="status" hidden></span>
+        </span>
+        <div id="score-list" class="score-list" role="tooltip" hidden></div>
+        <button id="tray-btn" class="tray-btn" type="button" aria-haspopup="dialog" aria-expanded="false" hidden></button>
+        <button id="rail-btn" class="rail-btn" type="button" aria-controls="rail" aria-expanded="false" hidden>Out working</button>
+        <button id="back" class="back" type="button" hidden>← all</button>
+        <button id="gear" class="gear" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Orbit settings" title="Settings">
+          <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor"><circle cx="10" cy="10" r="7.6" stroke-width="2.6" stroke-dasharray="3.0 3.0" /><circle cx="10" cy="10" r="5.6" stroke-width="1.6" /><circle cx="10" cy="10" r="2.2" stroke-width="1.5" /></svg>
+        </button>
+      </header>
+      <div class="stage">
+        <p id="empty" class="empty" hidden>Add a project in Orca and start an agent to see it here.</p>
+        <canvas id="sky" role="img" aria-label="Night-sky map of your agents: projects as planets, agents as small lights, and an optional sun in the middle"></canvas>
+        <button id="decide-tab" class="decide-tab" type="button" aria-controls="decide" aria-expanded="false" title="Decide now (D)" hidden><b id="decide-n"></b><span>to decide</span></button>
+        <aside id="decide" class="decide" aria-label="Decide now: what waits on you" hidden></aside>
+        <section id="away" class="away" aria-label="While you were away" hidden></section>
+        <aside id="rail" class="rail" aria-label="Workers out from your bots" hidden>
+          <div class="rail-head"><span class="rail-title">Out working</span><span id="rail-sum" class="rail-sum"></span></div>
+          <div id="rail-list" class="rail-list"></div>
+          <p id="rail-note" class="rail-note">Click a worker to open its terminal or chat</p>
+        </aside>
+      </div>
+      <button id="sun-badge" class="sun-badge" type="button" hidden aria-label="Open the questions waiting for you"><span class="dec-num"></span></button>
+      <footer id="legend">
+        <span><i class="dot work"></i>agent (your session)</span>
+        <span><i class="moon-key"></i>subagent moon</span>
+        <span><i class="dock-key"></i>bot on a gold arc by a planet = bound to it</span>
+        <span><i class="cable-key"><b>2</b></i>cable with a number = workers out away from home, each named in the rail</span>
+        <span><i class="slack-key"></i>slack dashed cable, amber dot = a worker with no progress (stuck)</span>
+        <span><i class="dot need"></i>needs you</span>
+        <span><i class="dot done"></i>done (fades 10 min)</span>
+      </footer>
+ <section id="settings" class="tray settings" role="dialog" aria-label="Orbit settings" hidden></section>
+      <section id="tray" class="tray" role="dialog" aria-label="Questions waiting for you" hidden></section>
+      <div id="card" class="card" hidden></div>
+      <p id="sr" class="sr"></p>
+    </main>
+    <script src="system.js"></script>
+    <script src="field.js"></script>
+    <script src="look.js"></script>
+    <script src="tilt.js"></script>
+    <script src="pick.js"></script>
+    <script src="scenery.js"></script>
+    <script src="bots.js"></script>
+    <script src="rail.js"></script>
+    <script src="score.js"></script>
+    <script src="decide.js"></script>
+    <script src="away.js"></script>
+    <script src="orbit.js"></script>
+  </body>
+</html>
