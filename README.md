@@ -88,6 +88,18 @@ demo/                the made-up Orca, launchd jobs and notes the demo runs on
 launchd/             run the AIOS at login, and a home for your own jobs
 tests/               python3 -m unittest discover tests
 tools/screenshots.mjs  retake docs/screenshots/ against a demo server (needs Playwright)
+tools/ci.sh          every check CI runs, in one command
+```
+
+## Checks
+
+CI runs `tools/ci.sh` on every push and pull request, on macOS and Linux: the tests on demo data, the launchd files, and `tools/privacy-sweep.py`, which looks for ticket keys, money, home paths, private IPs and tokens in the whole history. It does not open the page in a browser, load a launchd job, read a real Orca, or look inside screenshots.
+
+`.github/email-guard.py` keeps private email addresses out of commits, tags, messages and files. CI runs it on every push, pull request and tag, and it is also a pre-push hook, because CI sees a leak only once it is public. Git does not clone hooks, so if you will push from a fresh clone, run this once (and again when the script changes):
+
+```sh
+python3 .github/email-guard.py --install
+git config user.email '<id>+<login>@users.noreply.github.com'   # yours is at github.com/settings/emails
 ```
 
 ## Privacy and safety

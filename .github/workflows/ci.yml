@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            python: /usr/bin/python3   # the built-in one the README promises is enough
+          - os: ubuntu-latest
+            python: python3
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # tools/privacy-sweep.py reads every commit
+          persist-credentials: false
+      - name: Checks
+        run: tools/ci.sh
